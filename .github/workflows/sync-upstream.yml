@@ -1,1 +1,48 @@
+name: Sync upstream
 
+on:
+  schedule:
+    - cron: "23 0 * * *" # Daily at 08:23 Asia/Shanghai (UTC+8).
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Quin9/ARTEX-zuiduofork'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify upstream repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent="$(gh api "repos/$GH_REPO" --jq '.parent.full_name')"
+          if [[ "$parent" != "BaaRai/ARTEX" ]]; then
+            echo "::error::Expected upstream BaaRai/ARTEX; found $parent. Stopping without changes."
+            exit 1
+          fi
+          gh api repos/BaaRai/ARTEX/branches/main --jq '.commit.sha'
+
+      - name: Merge upstream main without overwriting fork commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub merges the upstream branch, preserving fork commits.
+          # A merge conflict fails this request and leaves main unchanged.
+          # No force reset, force push, or automatic conflict resolution.
+          if ! gh api --method POST "repos/$GH_REPO/merge-upstream" \
+            -f branch=main > "$RUNNER_TEMP/sync-result.json"; then
+            echo "::error::Upstream sync stopped. Check for merge conflicts, branch rules, or token permissions."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/sync-result.json"
+          printf '### Upstream sync\n\nMerged BaaRai/ARTEX main into this fork without force.\n' >> "$GITHUB_STEP_SUMMARY"
